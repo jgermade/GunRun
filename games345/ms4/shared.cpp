@@ -382,6 +382,10 @@ void NeoVideo::DrawSprites(int line) {
     if (owners) {
         std::memset(owners, 0, sizeof m_ownerBuffer[0]);
     }
+    auto &softLine = m_softLines[line & 1];
+    softLine.clear();
+    const bool soften = softEdges && ms3edge::width() == kWidth;
+    int group = 0;
     const uint16_t *list = s.active[line & 3];
     if (!sprites || !spriteBytes) {
         return;
@@ -400,6 +404,10 @@ void NeoVideo::DrawSprites(int line) {
         const int n = list[k], ta = 4 * k, tt = 4 * k + 6;
         const uint16_t scb2 = VramAt(static_cast<uint16_t>(0x8000 + n), ta), scb3 = VramAt(static_cast<uint16_t>(0x8200 + n), ta),
                        scb4 = VramAt(static_cast<uint16_t>(0x8400 + n), ta);
+        // Sticky columns belong to the same image, even across a tile boundary.
+        if (!(scb3 & 0x40) || !group) {
+            group = n;
+        }
         if (scb3 & 0x40) {
             x = (x + zoomXv + 1) & 0x1FF;
             zoomXv = (scb2 >> 8) & 0xF;
@@ -471,6 +479,10 @@ void NeoVideo::DrawSprites(int line) {
                 if (monitor) {
                     const int j = fxedge::slot(((ox + 128) & 511) - 128);
                     if (j >= 0) fxedge::owner[line & 1][j] = tracked < 0 ? n : 0;
+                }
+                if (soften && (ox & 0x1FF) < kWidth) {
+                    softLine.push_back({static_cast<uint16_t>(ox & 0x1FF), static_cast<uint16_t>(group),
+                        static_cast<uint16_t>(base | c)});
                 }
                 buffer[ox & 0x1FF] = static_cast<uint16_t>((base | c) | 0x8000);
                 if (owners) {
@@ -626,6 +638,9 @@ void NeoVideo::ShowLine(int line, uint32_t *out) {
         }
         sceneBackdrop = colourOf(0xFFF, 0) & 0xFFFFFFu;
     }
+    if (softEdges && ms3edge::width() == kWidth) {
+        CaptureSoftRow(line, colours);
+    }
     if (row >= 0 && row < kHeight && spriteOwners.size() == static_cast<size_t>(kWidth) * kHeight) {
         std::memcpy(&spriteOwners[static_cast<size_t>(row) * kWidth], m_ownerBuffer[line & 1], kWidth * sizeof(uint16_t));
     }
@@ -635,6 +650,7 @@ void NeoVideo::LineEnd(int line, uint32_t *picture, bool draw) {
     if (fps60::on && !slugRedraw) fps60::line(line, &s, preclip::total, false);
     if (draw && line >= kFirstLine && line < kFirstLine + kHeight) {
         ShowLine(line, &picture[(line - kFirstLine) * kWidth]);
+        FinishSoftPicture(line, picture);
     }
     const int next = (line + 1) % kLines, after = (line + 2) % kLines;
     if (next >= kFirstLine && next < kFirstLine + kHeight) {
@@ -661,6 +677,7 @@ void NeoVideo::FrameEnd() {
 void NeoVideo::Serialize(Archive &ar) {
     ar.Pod(s);
     if (!ar.Saving()) {
+        m_softNextRow = -1;
         m_writes.clear();
         m_paletteWrites.clear();
         m_lineStamp++;

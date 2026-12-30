@@ -19,6 +19,8 @@
 #include <cstring>
 #include <vector>
 
+#include "soft_edges.h"
+
 namespace neogecomp {
 
 class Archive;
@@ -86,6 +88,9 @@ public:
     // is from, 0 where none is (the fix layer over it or not), so a fighter's own pixels can be found (tools/check_zoom_boxes.py)
     std::vector<uint16_t> spriteOwners;
 
+    // Presentation option, not part of the machine state or save format.
+    bool softEdges = false;
+
     void Serialize(Archive &ar);
     static uint32_t Colour(uint16_t c);
 
@@ -104,6 +109,9 @@ private:
     std::vector<uint32_t> m_stamp;
     uint32_t m_paletteStamp[2][0x1000] = {};
     uint32_t m_lineStamp = 1;
+    SoftEdges m_softFrame;
+    int m_softNextRow = -1;
+    std::vector<SoftEdges::Sample> m_softLines[2];
     uint16_t m_ownerBuffer[2][512] = {}; // (spriteOwners kept: the sprite each pixel of the line buffers is from; not state)
     // (a long write is two word writes: the first's time put right when the second comes, as the bus has them)
     int m_lastRegister = -1, m_lastPixel = 0, m_lastWrite = -1, m_lastLine = -1;
@@ -115,6 +123,42 @@ private:
     void FindSprites(int line);
     void DrawSprites(int line);
     void ShowLine(int line, uint32_t *out);
+
+    // Shared presentation hooks for the stock video chip and GunRun's three
+    // normal-speed renderers. No changes to the line buffer or its priorities.
+    void CaptureSoftRow(int line, const uint32_t *colours) {
+        const int row = line - kFirstLine;
+        if (row == 0) {
+            m_softFrame.Begin(kWidth, kHeight);
+            m_softNextRow = 0;
+        }
+        // If a watchdog or restored mid-frame state interrupts the scan, keep the original picture.
+        if (row != m_softNextRow) {
+            m_softNextRow = -1;
+            return;
+        }
+        const bool late = !m_paletteWrites.empty();
+        const auto *pal = s.palette[s.paletteBank];
+        const auto colourOf = [&](int idx, int x) {
+            return colours[late ? PaletteAt(s.paletteBank, idx, 14 + x) : pal[idx]];
+        };
+        for (int x = 0; x < kWidth; ++x) {
+            m_softFrame.Backdrop(x, row, colourOf(0xFFF, x));
+        }
+        for (const auto &sample : m_softLines[line & 1]) {
+            m_softFrame.Pixel(sample.group, sample.x, row, colourOf(sample.palette, sample.x));
+        }
+        ++m_softNextRow;
+    }
+
+    void FinishSoftPicture(int line, uint32_t *picture) {
+        if (softEdges && m_softNextRow == kHeight && line == kFirstLine + kHeight - 1 &&
+            sceneFix.size() == static_cast<size_t>(kWidth) * kHeight) {
+            m_softFrame.Finish(picture, sceneFix.data());
+            m_softNextRow = -1;
+        }
+    }
+
 };
 
 } // namespace neogecomp

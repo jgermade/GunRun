@@ -557,6 +557,13 @@ save, rewind and online rankings among other things. What we haven't seen announ
 60fps, HDR and options for less input lag. Once it's out, we'd like to bring as much of that to the collection as we can, if
 it turns out to be possible.
 
+**What is Soft edges?** In Metal Slug 3, 4 and 5, select Display -> Soft edges
+with the original 4:3 picture and 60fps off. It rounds pixel corners and long
+stair steps within each sprite or linked sprite group before the picture is
+composed. Text stays sharp. Unlike a screen shader, it keeps overlapping
+sprites separate, including their hidden pixels. Off is the original drawing.
+Wide and 60fps modes (and the other games) do not apply this option yet.
+
 **Why is 60fps off?** It's still experimental and adds about 17 ms of delay. Turn it on under Display and see if you like it.
 
 ## Building it
