@@ -57,9 +57,31 @@ public:
         if (!width_ || !height_) {
             return;
         }
+        // The hardware may build one opaque surface out of several independent
+        // SCB chains. Rounding each chain's corners separately can otherwise
+        // leave uncovered subpixels at the joins (black pinholes in terrain).
+        // If the original 3x3 neighbourhood is fully covered by real sprites,
+        // a missing sample must fall back to the original composite colour,
+        // not to the unrelated backdrop. Real silhouettes still see the actual
+        // backdrop, and covered samples retain their normal layer priority.
+        original_.assign(backdrop_.size(), 0);
+        for (const auto &layer : layers_) {
+            for (const auto &ink : layer.pixels) {
+                original_[Index(ink.x, ink.y)] = ink.colour;
+            }
+        }
         blocks_.resize(backdrop_.size());
-        for (size_t i = 0; i < backdrop_.size(); ++i) {
-            blocks_[i].fill(backdrop_[i]);
+        for (int y = 0; y < height_; ++y) {
+            for (int x = 0; x < width_; ++x) {
+                const auto p = Index(x, y);
+                bool solid = original_[p] != 0;
+                for (int yy = std::max(0, y - 1); solid && yy <= std::min(height_ - 1, y + 1); ++yy) {
+                    for (int xx = std::max(0, x - 1); xx <= std::min(width_ - 1, x + 1); ++xx) {
+                        if (!original_[Index(xx, yy)]) { solid = false; break; }
+                    }
+                }
+                blocks_[p].fill(solid ? original_[p] : backdrop_[p]);
+            }
         }
         for (const auto &layer : layers_) {
             if (!layer.pixels.empty()) {
@@ -129,7 +151,7 @@ private:
 
     int width_ = 0, height_ = 0;
     std::array<Layer, kGroups> layers_;
-    std::vector<uint32_t> backdrop_, pixels_, coverage_;
+    std::vector<uint32_t> backdrop_, original_, pixels_, coverage_;
     std::vector<Block> blocks_;
 
     size_t Index(int x, int y) const {

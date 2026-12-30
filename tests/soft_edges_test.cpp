@@ -75,6 +75,17 @@ void testLayers() {
     }
     edge.Finish(frame.data(), fix.data());
     assert(frame[4 * w + 6] != white && frame[4 * w + 6] != black);
+    // Independent hardware columns/tiles may form one completely opaque
+    // background. Subpixel rounding must not punch holes at their junctions.
+    edge.Begin(w, h);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            edge.Backdrop(x, y, black);
+            edge.Pixel(1 + (x / 4) + 3 * (y / 4), x, y, white);
+        }
+    }
+    edge.Finish(frame.data(), fix.data());
+    assert(std::all_of(frame.begin(), frame.end(), [](Pixel p) { return p == white; }));
     // A previous frame's layer must never leak when it disappears.
     edge.Begin(w, h);
     for (int y = 0; y < h; ++y) {
