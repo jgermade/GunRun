@@ -90,6 +90,7 @@ def build_board(build, key):
     window = compile_c('window', more=include(SHARED / 'shaders'))
     board_main = compile_c('ng')
     video = compile_c(game.folder + '/video', 'own', more=translated_code)
+    soft_edges = build.cc('games12/soft_edges.cpp', [*CPP20])
     execute = compile_c(game.folder + '/exec', 'gather', more=translated_code)
     main_object = board / 'main.c.obj'
     translated = [objects / f'recomp_{part:02}.obj' for part in range(16)]
@@ -99,19 +100,19 @@ def build_board(build, key):
         controls = compile_c('io', 'gather')
         own = compile_c('ms1/ms1game', 'gather', more=translated_code)
         return [
-            sound, main_object, table, *translated, folder, lspc, controls, window, board_main, video, fps60, execute,
+            sound, main_object, table, *translated, folder, lspc, controls, window, board_main, video, soft_edges, fps60, execute,
             own,
         ]
     if key == 'x':
         bus = build.step(objects / 'bus.o', 'gather')
         native = build.step(objects / 'native.o', 'gather')
         return [
-            *([] if MAC else ['-Wl,--wrap=io_read8']), sound, execute, board_main, video, lspc, fps60, window, folder, bus, native,
+            *([] if MAC else ['-Wl,--wrap=io_read8']), sound, execute, board_main, video, soft_edges, lspc, fps60, window, folder, bus, native,
             objects / 'm68kops.o', *translated, table,
         ]
     controls = compile_c('io', 'gather')
     return [
-        sound, main_object, folder, lspc, fps60, controls, window, board_main, video, *translated, table,
+        sound, main_object, folder, lspc, fps60, controls, window, board_main, video, soft_edges, *translated, table,
         objects / 'game.o', execute,
     ]
 

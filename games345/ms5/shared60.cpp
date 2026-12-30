@@ -362,6 +362,14 @@ static margin::Screen ScreenOf(const NeoVideo &video, int line) {
 
 // The list of line `line` drawn into the line buffer at the end of line `line` - 1: entry k reads SCB2-4 at pixel 4k
 // and its SCB1 tile at 4k + 6
+// Interpolated preclip columns have a synthetic priority and no reliable
+// hardware sticky-chain identity. Preserve their exact final composite and
+// the neighboring contour instead of giving them an incorrect layer order.
+// All of this storage belongs to the interpolation renderer, never save state.
+static std::array<uint8_t, NeoVideo::kWidth * NeoVideo::kHeight> softGuard;
+static bool softGuardUsed;
+static std::vector<uint32_t> softGuardRaw;
+
 void NeoVideo::DrawSprites(int line) {
     uint16_t *buffer = s.lineBuffer[line & 1];
     auto *monitor=(ms3edge::width()!=320&&ms3edge::extended())?&ms3edge::streams:nullptr;
@@ -410,6 +418,14 @@ void NeoVideo::DrawSprites(int line) {
     if (owners) {
         std::memset(owners, 0, sizeof m_ownerBuffer[0]);
     }
+    auto &softLine = m_softLines[line & 1];
+    softLine.clear();
+    const bool soften = softEdges;
+    int group = 0;
+    if (soften && line == kFirstLine) {
+        softGuard.fill(0);
+        softGuardUsed = false;
+    }
     const uint16_t *list = s.active[line & 3];
     if (!sprites || !spriteBytes) {
         return;
@@ -436,8 +452,15 @@ void NeoVideo::DrawSprites(int line) {
             if (tile >= tiles) continue;
             for (int i = std::max(0, 8 - e.x); i < 16 && e.x + i < 312; i++)
                 if (const int ink = SpritePixel(
-                        sprites + 128 * size_t(tile), (attr & 1) ? 15 - i : i, (row & 15) ^ ((attr & 2) ? 15 : 0)))
+                        sprites + 128 * size_t(tile), (attr & 1) ? 15 - i : i, (row & 15) ^ ((attr & 2) ? 15 : 0))) {
                     buffer[e.x + i] = uint16_t(((attr >> 8) << 4) + ink) | 0x8000;
+                    if (soften) {
+                        softGuardUsed = true;
+                        for (int yy = std::max(0, line - kFirstLine - 1); yy <= std::min(kHeight - 1, line - kFirstLine + 1); ++yy)
+                            for (int xx = e.x + i - 1; xx <= e.x + i + 1; ++xx)
+                                softGuard[size_t(yy) * kWidth + xx] = 1;
+                    }
+                }
         }
     };
     for (int k = 0; k < kMaxPerLine && list[k]; k++) {
@@ -445,6 +468,7 @@ void NeoVideo::DrawSprites(int line) {
         inside60(n);
         const uint16_t scb2 = VramAt(static_cast<uint16_t>(0x8000 + n), ta), scb3 = VramAt(static_cast<uint16_t>(0x8200 + n), ta),
                        scb4 = VramAt(static_cast<uint16_t>(0x8400 + n), ta);
+        if (!(scb3 & 0x40) || !group) group = n;
         if (scb3 & 0x40) {
             x = (x + zoomXv + 1) & 0x1FF;
             zoomXv = (scb2 >> 8) & 0xF;
@@ -519,6 +543,9 @@ void NeoVideo::DrawSprites(int line) {
                     const int j = fxedge::slot(((ox + 128) & 511) - 128);
                     if (j >= 0) fxedge::owner[line & 1][j] = tracked < 0 ? n : 0;
                 }
+                if (soften && (ox & 0x1FF) < kWidth)
+                    softLine.push_back({static_cast<uint16_t>(ox & 0x1FF), static_cast<uint16_t>(group),
+                        static_cast<uint16_t>(base | c)});
                 buffer[ox & 0x1FF] = static_cast<uint16_t>((base | c) | 0x8000);
                 if (owners) {
                     owners[ox & 0x1FF] = static_cast<uint16_t>(n);
@@ -670,6 +697,8 @@ void NeoVideo::ShowLine(int line, uint32_t *out) {
         }
         sceneBackdrop = colourOf(0xFFF, 0) & 0xFFFFFFu;
     }
+    if (row == 0) ms3edge::edge.soft.Clear();
+    if (softEdges) CaptureSoftRow(line, colours, ms3edge::width());
     if (row >= 0 && row < kHeight && spriteOwners.size() == static_cast<size_t>(kWidth) * kHeight) {
         std::memcpy(&spriteOwners[static_cast<size_t>(row) * kWidth], m_ownerBuffer[line & 1], kWidth * sizeof(uint16_t));
     }
@@ -678,6 +707,23 @@ void NeoVideo::ShowLine(int line, uint32_t *out) {
 void NeoVideo::LineEnd(int line, uint32_t *picture, bool draw) {
     if (draw && line >= kFirstLine && line < kFirstLine + kHeight) {
         ShowLine(line, &picture[(line - kFirstLine) * kWidth]);
+        const bool preserve = softEdges && ms3edge::width() == kWidth && softGuardUsed &&
+            line == kFirstLine + kHeight - 1 && m_softNextRow == kHeight;
+        if (preserve) softGuardRaw.assign(picture, picture + kWidth * kHeight);
+        FinishSoftPicture(line, picture, &ms3edge::edge.soft);
+        if (softEdges && softGuardUsed && line == kFirstLine + kHeight - 1 &&
+            ms3edge::edge.soft.Ready(ms3edge::width())) {
+            auto &wide = ms3edge::edge.soft;
+            const int pad = (wide.width - kWidth) / 2;
+            for (size_t i = 0; i < softGuard.size(); ++i) {
+                if (softGuard[i]) {
+                    wide.fix[(i / kWidth) * wide.width + i % kWidth + pad] = 1;
+                }
+            }
+        }
+        if (preserve)
+            for (size_t i = 0; i < softGuard.size(); ++i)
+                if (softGuard[i]) picture[i] = softGuardRaw[i];
     }
     const int next = (line + 1) % kLines, after = (line + 2) % kLines;
     if (next >= kFirstLine && next < kFirstLine + kHeight) {
@@ -704,6 +750,7 @@ void NeoVideo::FrameEnd() {
 void NeoVideo::Serialize(Archive &ar) {
     ar.Pod(s);
     if (!ar.Saving()) {
+        m_softNextRow = -1;
         m_writes.clear();
         m_paletteWrites.clear();
         m_lineStamp++;
@@ -795,6 +842,7 @@ struct Kept {
     uint64_t frame = 0;
     int run = 0;
     bool ram_ = false;
+    bool softEdges = false; // Immutable per worker request, not emulated state.
     // The sprites' places and tiles near the top of the picture
     uint16_t mid[2][381];
     std::vector<uint16_t> tiles;
@@ -826,6 +874,8 @@ constexpr int kKnown = 10;
 static Kept kept[2];
 static int at, contiguous;
 static bool open_ = false;
+static uint64_t asked = ~0ull; // Last frame requested by the presentation cache
+static bool visualModeKnown, visualMode;
 
 static Kept &now() { return kept[at]; }
 
@@ -1117,6 +1167,15 @@ void begin(const void *board, const void *state, size_t size, uint64_t frame) {
     Kept &kept = now();
     contiguous = contiguous && before().frame + 1 == frame ? contiguous + 1 : 1;
     kept.board = static_cast<const NeoGeo *>(board);
+    kept.softEdges = kept.board->video.softEdges;
+    if (visualModeKnown && visualMode != kept.softEdges) {
+        // Old delayed/halfway frames belong to a different presentation mode.
+        // Prime the delay with the new real picture before showing either again.
+        asked = ~0ull;
+        contiguous = 1;
+    }
+    visualMode = kept.softEdges;
+    visualModeKnown = true;
     kept.frame = frame;
     kept.log.clear();
     kept.log.reserve(65536);
@@ -1189,6 +1248,15 @@ static bool redraw(Kept &kept, const std::vector<uint8_t> &ram, std::vector<uint
         alias = static_cast<NeoGeo *>(::operator new(sizeof(NeoGeo), std::align_val_t(64)));
         std::memset(static_cast<void *>(alias), 0, sizeof(NeoGeo));
         new (&alias->ram) std::vector<uint8_t>(65536);
+    }
+    chip->softEdges = kept.softEdges;
+    chip->m_softNextRow = -1;
+    if (chip->softEdges) {
+        chip->sceneSprites.resize(NeoVideo::kWidth * NeoVideo::kHeight);
+        chip->sceneFix.resize(NeoVideo::kWidth * NeoVideo::kHeight);
+    } else {
+        chip->sceneSprites.clear();
+        chip->sceneFix.clear();
     }
     // The game's own program, read only
     std::memcpy(static_cast<void *>(&alias->program), static_cast<const void *>(&board.program), sizeof board.program);
@@ -1472,8 +1540,6 @@ static void showlog(uint64_t frame, const std::vector<uint32_t> &p, bool h) {
         static_cast<unsigned long long>(v), h, pictures, late60, pictures ? spent / pictures : 0, longest, ms());
     fflush(f);
 }
-
-static uint64_t asked = ~0ull; // The last frame a picture was asked for; the game stands still
 
 void still(bool s) { still_ = s; }
 

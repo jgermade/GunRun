@@ -2,6 +2,7 @@
 // Synthetic pixels and VRAM only: no game ROM files needed.
 #include "../lib/neogecomp/machine/neogeo_video.h"
 #include "../lib/neogecomp/runtime/state.h"
+#include "../lib/neogecomp/machine/edge.h"
 
 #include <algorithm>
 #include <array>
@@ -10,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#include <memory>
 
 using neogecomp::NeoVideo;
 using neogecomp::SoftEdges;
@@ -141,15 +143,28 @@ void testRenderer() {
     std::vector<Pixel> sharp(w * h), soft(w * h), sharpAgain(w * h);
     draw(video, sharp);
     assert(sharp[0] == blueInk && sharp[10] == greenInk && sharp[40] == backdrop);
+    std::vector<Pixel> wideSharp;
+    const bool wide = ms3edge::width() != w;
+    if (wide) ms3edge::compose(sharp.data(), wideSharp);
     auto copy = video;
     copy.softEdges = true;
     draw(copy, soft);
 #ifdef NDEBUG
 #error Tests must run with assertions enabled
 #endif
-    const char *width = std::getenv("NEOGEOMP_WIDTH");
-    if (width && (std::strcmp(width, "360") == 0 || std::strcmp(width, "400") == 0)) {
-        assert(sharp == soft); // Wider reconstruction uses separate source streams.
+    if (wide) {
+        assert(sharp == soft); // Raw hardware stays available to the widescreen compositor.
+        std::vector<Pixel> filteredWide;
+        ms3edge::compose(soft.data(), filteredWide);
+        assert(wideSharp.size() == filteredWide.size() && wideSharp != filteredWide);
+        const int W = ms3edge::width(), pad = (W - w) / 2;
+        assert(filteredWide[8 * W + pad + 15] == greenInk && filteredWide[8 * W + pad + 16] == greenInk);
+        assert(filteredWide[pad + 40] == backdrop);
+        copy.softEdges = false;
+        draw(copy, sharpAgain);
+        std::vector<Pixel> restored;
+        ms3edge::compose(sharpAgain.data(), restored);
+        assert(restored == wideSharp);
         return;
     }
     assert(sharp != soft);
@@ -168,8 +183,50 @@ void testRenderer() {
     assert(sharpAgain == sharp);
 }
 
+void testWideProvenance() {
+    using Wide = neogecomp::SoftWideImage;
+    constexpr int w = 360;
+    auto edge = std::make_unique<Wide>();
+    edge->width = w;
+    std::vector<Pixel> picture(w * Wide::kHeight, blue);
+    std::vector<uint16_t> sources(picture.size(), Wide::kHardware);
+    std::fill_n(edge->raw, picture.size(), blue);
+    std::fill_n(edge->filtered, picture.size(), green);
+    const auto at = [](int x, int y) { return static_cast<size_t>(y) * w + x; };
+    // Proven hardware coverage is applied at native and margin coordinates.
+    // Unknown pixels and their neighboring hardware stay untouched.
+    const auto protectedPixel = at(12, 12);
+    sources[protectedPixel] = Wide::kProtected;
+    picture[protectedPixel] = red;
+    edge->fix[at(100, 100)] = 1;
+    // A reconstructed layer has its own palette but not hidden geometry.
+    // Internal stair steps can be rounded, never use a foreign source.
+    for (int y = 50; y < 62; ++y) {
+        for (int x = 20; x < 32; ++x) {
+            const size_t p = at(x, y);
+            sources[p] = 30;
+            picture[p] = x + y >= 81 ? white : black;
+        }
+    }
+    const auto original = picture;
+    edge->Apply(picture, sources, w);
+    assert(picture[at(5, 5)] == green);
+    assert(picture[protectedPixel] == red && picture[at(11, 12)] == blue);
+    assert(picture[at(100, 100)] == blue);
+    bool different = false;
+    for (int y = 50; y < 62; ++y) {
+        for (int x = 20; x < 32; ++x) {
+            const Pixel p = picture[at(x, y)];
+            assert((p & 255) == ((p >> 8) & 255) && (p & 255) == ((p >> 16) & 255));
+            different |= p != original[at(x, y)];
+        }
+    }
+    assert(different);
+}
+
 int main() {
     testLayers();
+    testWideProvenance();
     testRenderer();
     std::puts("Soft edges: layer priority, contours, sticky columns and real NeoVideo passed");
 }

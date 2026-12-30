@@ -16,7 +16,7 @@ namespace neogecomp {
 constexpr const char *kShaderIds[] = {"off",          "crt",           "crt-lottes",       "crt-royale",    "crt-guest",
                                       "crt-light",    "crt-newpixie",  "scanlines-light",  "scanlines-strong",
                                       "scanlines-ossc", "scanlines-dark", "sharp-bilinear", "bilinear",      "xbrz",
-                                      "scalefx",      "your-own"};
+                                      "scalefx",      "soft-edges-screen", "your-own"};
 constexpr size_t kShaderCount = sizeof kShaderIds / sizeof kShaderIds[0];
 // What shader = N meant before the names
 constexpr const char *kShaderNumbered[] = {"off",          "crt",            "crt-lottes",       "crt-royale",

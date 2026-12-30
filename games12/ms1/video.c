@@ -17,6 +17,7 @@
  * right half first; they are decoded to one byte per pixel at load time.
  */
 #include "ng_internal.h"
+#include "../soft_edges.h"
 #include "../../shared/extended/layers.h"
 #include <stdlib.h>
 #include <string.h>
@@ -267,7 +268,7 @@ static void draw_column(uint32_t *row, int n, int sx, int sprite_line, int rows,
             if(flags&2) v^=15;
             unsigned tile=lspc_vram[index]|((flags&0xf0)<<12);
             int ink=s_spr[((tile&s_spr_tiles_mask)<<8)+16*v+u];
-            if(ink)row[left?sx-1-d:sx+16+d]=pens[(flags>>8)*16+ink];
+            if(ink)soft12_ink(row, left?sx-1-d:sx+16+d, pens[(flags>>8)*16+ink]);
         }
     }
     /* The last village house stops at native X=320. Continue each
@@ -287,7 +288,7 @@ static void draw_column(uint32_t *row, int n, int sx, int sprite_line, int rows,
                 if (upper && sprite_line<18) { base=tile; u=8+(u&7); }
                 unsigned code=(base+(sprite_line>>4))&s_spr_tiles_mask;
                 int ink=s_spr[(code<<8)+(sprite_line&15)*16+(u&15)];
-                if (ink) row[x]=pal[ink];
+                if (ink) soft12_ink(row, x, pal[ink]);
             }
         }
     }
@@ -302,7 +303,7 @@ static void draw_column(uint32_t *row, int n, int sx, int sprite_line, int rows,
             int u=(48-d)&15;
             unsigned code=(d<=16?0xb902:0xb908)+(sprite_line>>4);
             int ink=s_spr[((code & s_spr_tiles_mask)<<8)+(sprite_line&15)*16+u];
-            if(ink)row[sx-d]=pal[ink];
+            if(ink)soft12_ink(row, sx-d, pal[ink]);
         }
     }
     /* The launch wake starts ten pixels behind the stern. Continue
@@ -324,7 +325,7 @@ static void draw_column(uint32_t *row, int n, int sx, int sprite_line, int rows,
                 int u = span - 1 - ((sx - 1 - x) % span);
                 unsigned code = (base + (u >> 4)) & s_spr_tiles_mask;
                 int ink = s_spr[(code << 8) + sprite_line*16 + (u & 15)];
-                if (ink) row[x] = pal[ink];
+                if (ink) soft12_ink(row, x, pal[ink]);
             }
         }
     }
@@ -340,7 +341,7 @@ static void draw_column(uint32_t *row, int n, int sx, int sprite_line, int rows,
         if (!zx[i]) continue;
         int c = ((attr ^ flip) & 1) ? gfx[15 - i] : gfx[i];
         if (c && colour) c = colour;
-        if (c && px < ng_screen_w && !(flash && pal[c]==0xff00bd00u)) row[px] = pal[c];
+        if (c && px < ng_screen_w && !(flash && pal[c]==0xff00bd00u)) soft12_ink(row, px, pal[c]);
         px = (px + 1) & 0x1FF;
     }
 }
@@ -1923,7 +1924,9 @@ static void draw_sprites(int scanline, uint32_t *row) {
     int active = 0, previous_active = 0, ahead_done = 0, park = 0;
     int64_t start = ng_frame_start + scanline * NG_CLOCKS_PER_LINE + NG_RASTER_SHIFT;
     int dot = 2 * ng_cpu_factor;
+    int soft_group = 0;
     for (int n = 0; n < 381; n++) {
+        if (soft12_active) soft12_group(0);
         if (at_slot[n]) draw_margins(row,scanline,at_slot[n]);
         outer60(row, scanline, n);
         if (leave_at[n]) leave_line(scanline, row, n);
@@ -1956,6 +1959,8 @@ static void draw_sprites(int scanline, uint32_t *row) {
             zoom_x = (zoom >> 8) & 0x0F;
             rows = ctl & 0x3F;
         }
+        if (!(ctl & 0x40) || !soft_group) soft_group = n + 1;
+        if (soft12_active) soft12_group(soft_group);
         int sprite_line = (scanline - y) & 0x1FF;
         int sx = screen_x(x);
         if (!(ctl & 0x40)) park = slot_from[n] ? slot_from[n]->park : 0;
@@ -1986,6 +1991,7 @@ static void draw_sprites(int scanline, uint32_t *row) {
                 draw_column(row, n, ex, sprite_line, rows, zoom_y, zoom_x, &s_extra[e]);
         }
     }
+    if (soft12_active) soft12_group(0);
     for (; ahead_n && !matte && ahead_done <= 381; ahead_done++) draw_ahead(row, scanline, ahead_done);
     outer60(row, scanline, 381);
     static int tank;
@@ -2048,7 +2054,7 @@ static void draw_fix(int scanline, uint32_t *row) {
             const uint8_t *px = gfx + code * 64 + y * 8;
             const uint32_t *pal = pens + ((e >> 12) << 4);
             for (int i = half * 4; i < half * 4 + 4; i++)
-                if (px[i]) row[col * 8 + i] = pal[px[i]];
+                if (px[i]) soft12_hud(row + col * 8 + i, pal[px[i]]);
         }
     }
     /* A bar drawn with one solid tile across the whole text layer hides the
@@ -2062,7 +2068,7 @@ static void draw_fix(int scanline, uint32_t *row) {
     for (int col = 2; col < 39; col++)
         if (lspc_vram[0x7000 + (col << 5) + (scanline >> 3)] != e) return;
     uint32_t ink = pens[((e >> 12) << 4) + px[0]];
-    for (int i = -pad; i < 8; i++) row[i] = row[NG_SCREEN_W - 1 - i] = ink;
+    for (int i = -pad; i < 8; i++) { soft12_hud(row + i, ink); soft12_hud(row + NG_SCREEN_W - 1 - i, ink); }
 }
 
 /* How to Play combines its framed demo and repeating wallpaper in
@@ -2119,6 +2125,7 @@ void video_render_line(int line, uint32_t *row) {
         prepare_cliff();
         leave_picture();
     }
+    soft12_begin(line, row, ng_screen_w, NG_SCREEN_H, backdrop, ng_raw_wide);
     for (int i = 0; i < ng_screen_w; i++) row[i] = backdrop;
     wide_menu_line(1,line,row,1);
     draw_sprites(scanline, row);
@@ -2132,10 +2139,15 @@ void video_render_line(int line, uint32_t *row) {
 
 void video_finish_line(int line, uint32_t *row) {
     mark60(line, 1);
+    if (soft12_active) soft12_before_fix(row);
     draw_fix(line + NG_FIRST_VISIBLE, row);
     if (ng_screen_w>320) tutorial_border(line,row,fix_line.backdrop);
     wide_menu_line(1,line,row,0);
     if(fix_line.shadow) for(int i=0;i<ng_screen_w;i++) row[i]=0xff000000u|((row[i]>>1)&0x7f7f7fu);
+    if (soft12_active) {
+        soft12_line_done(line, row, fix_line.shadow);
+        if (line == NG_SCREEN_H - 1) soft12_finish(row);
+    }
     if (line == NG_SCREEN_H - 1 && !in60) end60(row);
 }
 

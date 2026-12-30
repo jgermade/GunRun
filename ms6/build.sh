@@ -73,5 +73,6 @@ player() {
 	local utf8=(); [ $SYSTEM != windows ] || { "$TOOLS/bin/windres" -O coff "$SHARED/utf8.rc" "$O/utf8.o"; utf8=(utf8.o); }	# its text is UTF-8: folders with any letters
 	cd "$O"; "$CXX" $PLAYLINK "${utf8[@]}" ms6play.o menu6.o buttons6.o over6.o wait6.o menu.o shade6.o shading.o border.o settings.o attack.o hdr.o capture.o "$ENCODERS" "$SDLLIB" "$ZLIBLIB" -o "$OUT/ms6play$EXE" $SYSLIBS
 	cp "$SDLLIB" "$OUT/"; [ "$LIBRASHADER" = none ] || cp "$LIBRASHADER" "$OUT/"; cp -r "$PRIVATE/parts/engine/shaders" "$PRIVATE/parts/engine/borders" "$OUT/"
+	cp -r "$SHARED/shaders/presets/." "$OUT/shaders/"
 }
 for part in $PARTS; do $part; echo "$part done"; done

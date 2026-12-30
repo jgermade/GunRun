@@ -22,6 +22,27 @@ They are the places in the game that call the code in `game/`, so XX can't be bu
 Also not in here: the translated program, which is made from your own copy, the finished recorder library, and the tables that
 say how the scenery at the sides is put together. Without the tables the sides stay empty beyond the end of a level's map.
 
+## Soft edges (screen)
+
+Display → Shader list → Soft edges (screen) is an opt-in, source-resolution
+corner-coverage shader for the final rendered game image. Unlike the native
+Neo Geo Soft edges option, it does not have object identities or layer
+transparency; it may also affect in-game HUD pixels. It runs after the
+game renderer, with either picture width and with 60fps interpolation,
+without changing gameplay state, timing or the renderer’s object ordering.
+It uses the same optional librashader pipeline as the other display shaders.
+
+The preset is in `shared/shaders/presets/slug/` in GunRun's source tree.
+The standard export and Mac app packaging copy it under
+`engine/shaders/slug/`. For a standalone build, copy the three
+`soft-edges-screen*` files into `shaders/slug/` alongside the game program.
+
+The Xbox 360 playfield is already composed into a render target when the
+published shader hooks receive it. The game-side translated code and port
+hooks needed to isolate all contributing objects are not included here,
+so native layer-aware processing cannot be implemented or verified in this
+checkout.
+
 ## Licence
 
 `rexglue.patch` changes files of ReXGlue, which are under the BSD 3-Clause licence

@@ -303,7 +303,7 @@ void NeoVideo::DrawSprites(int line) {
     }
     auto &softLine = m_softLines[line & 1];
     softLine.clear();
-    const bool soften = softEdges && ms3edge::width() == kWidth;
+    const bool soften = softEdges;
     int group = 0;
     const uint16_t *list = s.active[line & 3];
     if (!sprites || !spriteBytes) {
@@ -387,7 +387,7 @@ void NeoVideo::DrawSprites(int line) {
             const int c = SpritePixel(data, flip ? 15 - i : i, pixelRow);
             if (c) {
                 if(monitor)monitor->dot(tracked,ox,static_cast<uint16_t>(base|c));
-                if (soften && (ox & 0x1FF) < kWidth) {
+                if (soften) {
                     softLine.push_back({static_cast<uint16_t>(ox & 0x1FF), static_cast<uint16_t>(group),
                         static_cast<uint16_t>(base | c)});
                 }
@@ -501,8 +501,9 @@ void NeoVideo::ShowLine(int line, uint32_t *out) {
         }
         sceneBackdrop = colourOf(0xFFF, 0) & 0xFFFFFFu;
     }
-    if (softEdges && ms3edge::width() == kWidth) {
-        CaptureSoftRow(line, colours);
+    if (row == 0) ms3edge::edge.soft.Clear();
+    if (softEdges) {
+        CaptureSoftRow(line, colours, ms3edge::width());
     }
     if (row >= 0 && row < kHeight && spriteOwners.size() == static_cast<size_t>(kWidth) * kHeight) {
         std::memcpy(&spriteOwners[static_cast<size_t>(row) * kWidth], m_ownerBuffer[line & 1], kWidth * sizeof(uint16_t));
@@ -512,7 +513,7 @@ void NeoVideo::ShowLine(int line, uint32_t *out) {
 void NeoVideo::LineEnd(int line, uint32_t *picture, bool draw) {
     if (draw && line >= kFirstLine && line < kFirstLine + kHeight) {
         ShowLine(line, &picture[(line - kFirstLine) * kWidth]);
-        FinishSoftPicture(line, picture);
+        FinishSoftPicture(line, picture, &ms3edge::edge.soft);
     }
     const int next = (line + 1) % kLines, after = (line + 2) % kLines;
     if (next >= kFirstLine && next < kFirstLine + kHeight) {

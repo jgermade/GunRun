@@ -23,6 +23,8 @@ extern "C" uint8_t *bus_wram(void);
 extern "C" int ng_screen_w;
 extern "C" const char *ng_slot_file(void);
 extern "C" int slug_train_option_get(const char *name);
+extern "C" void new60(void);
+extern "C" void stand60(void);
 extern "C" int slug_train_replaying(void);
 extern "C" void slug_attack_rapid(void); /* A run notes that it was on */
 extern "C" int slug_attack_on(void);     /* Score attack: no autosave in a run */
@@ -70,6 +72,8 @@ struct Options {
     list.push_back({#key, tab, title, words " Changes right away.", 0, {__VA_ARGS__}});
         SLUG_QOL(X)
 #undef X
+        list.push_back({"soft_edges", "Display", "Soft edges",
+                        "Smooth individual sprite edges, keeping the HUD sharp. Changes right away.", 0, {"Off", "On"}});
         const auto *own = SLUG_ENV("SLUG_FEATURES"), *player = SLUG_ENV("SLUG_SETTINGS");
         path = own && *own      ? std::filesystem::path(own)
             : player && *player ? std::filesystem::absolute(player).parent_path() / "settings.ini"
@@ -89,6 +93,11 @@ struct Options {
 
     void Set(size_t at, int value) {
         if (at == SLUG_QOL_fps60 && value) lag_options_off();
+        if (at == SLUG_QOL_COUNT && values[at] != value) {
+            // Interpolated and held frames must not retain the old visual mode.
+            new60();
+            stand60();
+        }
         values[at] = value;
         if (at == SLUG_QOL_fps60 && slug_fps60) slug_fps60(value);
         if (!path.empty()) {
@@ -386,6 +395,8 @@ int qol_vsync(void) { return Value(SLUG_QOL_vsync) == 1; }
 int qol_mutes(void) { return Value(SLUG_QOL_mute_unfocused) == 1; }
 
 void (*slug_fps60)(int);
+
+extern "C" int qol_soft_edges(void) { return Value(SLUG_QOL_COUNT) == 1; }
 
 int qol_fps60(void) { return slug_fps60 && Value(SLUG_QOL_fps60) == 1; }
 

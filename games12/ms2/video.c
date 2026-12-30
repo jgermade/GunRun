@@ -17,6 +17,7 @@
  * right half first; they are decoded to one byte per pixel at load time.
  */
 #include "ng_internal.h"
+#include "../soft_edges.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -863,7 +864,7 @@ static void draw_column(uint32_t *row, int n, int sx, int sprite_line, int rows,
             if(flags&2) v^=15;
             unsigned tile=lspc_vram[index]|((flags&0xf0)<<12);
             int ink=s_spr[((tile&s_spr_tiles_mask)<<8)+16*v+u];
-            if(ink)row[left?sx-1-d:sx+16+d]=pens[(flags>>8)*16+ink];
+            if(ink)soft12_ink(row, left?sx-1-d:sx+16+d, pens[(flags>>8)*16+ink]);
         }
     }
     /* The last village house stops at native X=320. Continue each
@@ -883,7 +884,7 @@ static void draw_column(uint32_t *row, int n, int sx, int sprite_line, int rows,
                 if (upper && sprite_line<18) { base=tile; u=8+(u&7); }
                 unsigned code=(base+(sprite_line>>4))&s_spr_tiles_mask;
                 int ink=s_spr[(code<<8)+(sprite_line&15)*16+(u&15)];
-                if (ink) row[x]=pal[ink];
+                if (ink) soft12_ink(row, x, pal[ink]);
             }
         }
     }
@@ -898,7 +899,7 @@ static void draw_column(uint32_t *row, int n, int sx, int sprite_line, int rows,
             int u=(48-d)&15;
             unsigned code=(d<=16?0xb902:0xb908)+(sprite_line>>4);
             int ink=s_spr[((code & s_spr_tiles_mask)<<8)+(sprite_line&15)*16+u];
-            if(ink)row[sx-d]=pal[ink];
+            if(ink)soft12_ink(row, sx-d, pal[ink]);
         }
     }
     /* The launch wake starts ten pixels behind the stern. Continue
@@ -920,7 +921,7 @@ static void draw_column(uint32_t *row, int n, int sx, int sprite_line, int rows,
                 int u = span - 1 - ((sx - 1 - x) % span);
                 unsigned code = (base + (u >> 4)) & s_spr_tiles_mask;
                 int ink = s_spr[(code << 8) + sprite_line*16 + (u & 15)];
-                if (ink) row[x] = pal[ink];
+                if (ink) soft12_ink(row, x, pal[ink]);
             }
         }
     }
@@ -940,7 +941,7 @@ static void draw_column(uint32_t *row, int n, int sx, int sprite_line, int rows,
         if (c && colour) c = colour;
         if (c && px < ng_screen_w && !(stale && ext_margin(ext_view(ng_screen_w, 320), px)) &&
             !(flash && pal[c] == 0xff00bd00u))
-            row[px] = pal[c];
+            soft12_ink(row, px, pal[c]);
         px = (px + 1) & 0x1FF;
     }
 }
@@ -2037,7 +2038,9 @@ static void draw_sprites(int scanline, uint32_t *row) {
     int active = 0, previous_active = 0, exits60 = 0;
     int64_t start = ng_frame_start + scanline * NG_CLOCKS_PER_LINE + NG_RASTER_SHIFT;
     int dot = 2 * ng_cpu_factor;
+    int soft_group = 0;
     for (int n = 0; n < 381; n++) {
+        if (soft12_active) soft12_group(0);
         if (ms2_cart) {
             if (!n) {
                 fringe_open();
@@ -2086,6 +2089,8 @@ static void draw_sprites(int scanline, uint32_t *row) {
             zoom_x = (zoom >> 8) & 0x0F;
             rows = ctl & 0x3F;
         }
+        if (!(ctl & 0x40) || !soft_group) soft_group = n + 1;
+        if (soft12_active) soft12_group(soft_group);
         int sprite_line = (scanline - y) & 0x1FF;
         int sx = screen_x(x);
         if ((ms2_cart || (!stale_slot[n] && !wrapped_strip(n, x, rows))) && (sx < ng_screen_w || sx > 0x1F0))
@@ -2096,6 +2101,7 @@ static void draw_sprites(int scanline, uint32_t *row) {
                 draw_column(row, n, ex, sprite_line, rows, zoom_y, zoom_x, &s_extra[e]);
         }
     }
+    if (soft12_active) soft12_group(0);
     // After the last slot, or past the 96 sprites a line can hold.
     if (ms2_cart)
         for (int n = 0; n < 382; n++) {
@@ -2154,7 +2160,7 @@ static void draw_fix(int scanline, uint32_t *row) {
                     const uint8_t *px = gfx + (q < 0 ? 0 : 0x4e0 + q) * 64 + y * 8;
                     for (int i = 0; i < 8; i++) {
                         int x = 8 * col + i;
-                        if (x >= -margin && x < 320 + margin && px[i]) row[x] = pens[px[i]];
+                        if (x >= -margin && x < 320 + margin && px[i]) soft12_hud(row + x, pens[px[i]]);
                     }
                 }
             }
@@ -2169,7 +2175,7 @@ static void draw_fix(int scanline, uint32_t *row) {
             const uint8_t *px = gfx + code * 64 + y * 8;
             const uint32_t *pal = pens + ((e >> 12) << 4);
             for (int i = half * 4; i < half * 4 + 4; i++)
-                if (px[i]) row[col * 8 + i] = pal[px[i]];
+                if (px[i]) soft12_hud(row + col * 8 + i, pal[px[i]]);
         }
     }
 }
@@ -2232,6 +2238,7 @@ void video_render_line(int line, uint32_t *row) {
         collect_extra();
         prepare_margins();
     }
+    soft12_begin(line, row, ng_screen_w, NG_SCREEN_H, backdrop, ng_raw_wide);
     for (int i = 0; i < ng_screen_w; i++) row[i] = backdrop;
     // Late foreground uploads can land just after line zero. Refit when the central sprite fetches first observe those
     // new coordinates.
@@ -2347,14 +2354,18 @@ static void ms2_demo_end(uint32_t *last) {
 
 void video_finish_line(int line, uint32_t *row) {
     mark60(line, 1);
+    if (soft12_active) soft12_before_fix(row);
     draw_fix(line + NG_FIRST_VISIBLE, row);
     if (!ms2_cart && !ng_raw_wide) tutorial_border(line, row, fix_line.backdrop);
     wide_menu_line(2, line, row, 0);
     if (fix_line.shadow)
         for (int i = 0; i < ng_screen_w; i++) row[i] = 0xff000000u | ((row[i] >> 1) & 0x7f7f7fu);
-    if (line == NG_SCREEN_H - 1 && !in60) {
-        ms2_demo_end(row);
-        end60(row);
+    if (soft12_active) soft12_line_done(line, row, fix_line.shadow);
+    if (line == NG_SCREEN_H - 1) {
+        if (!in60) ms2_demo_end(row);
+        if (soft12_active && !held60) soft12_finish(row);
+        else soft12_active = 0;
+        if (!in60) end60(row);
     }
 }
 

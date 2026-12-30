@@ -111,6 +111,8 @@ private:
     uint32_t m_lineStamp = 1;
     SoftEdges m_softFrame;
     int m_softNextRow = -1;
+    int m_softWidth = kWidth;
+    std::vector<uint32_t> m_softRaw, m_softFix, m_softFiltered;
     std::vector<SoftEdges::Sample> m_softLines[2];
     uint16_t m_ownerBuffer[2][512] = {}; // (spriteOwners kept: the sprite each pixel of the line buffers is from; not state)
     // (a long write is two word writes: the first's time put right when the second comes, as the bus has them)
@@ -126,37 +128,70 @@ private:
 
     // Shared presentation hooks for the stock video chip and GunRun's three
     // normal-speed renderers. No changes to the line buffer or its priorities.
-    void CaptureSoftRow(int line, const uint32_t *colours) {
+    void CaptureSoftRow(int line, const uint32_t *colours, int displayWidth = kWidth) {
         const int row = line - kFirstLine;
         if (row == 0) {
-            m_softFrame.Begin(kWidth, kHeight);
+            m_softWidth = displayWidth;
+            m_softFrame.Begin(displayWidth, kHeight);
+            const auto size = static_cast<size_t>(displayWidth) * kHeight;
+            m_softRaw.resize(size);
+            m_softFix.resize(size);
             m_softNextRow = 0;
         }
         // If a watchdog or restored mid-frame state interrupts the scan, keep the original picture.
-        if (row != m_softNextRow) {
+        if (row != m_softNextRow || displayWidth != m_softWidth) {
             m_softNextRow = -1;
             return;
         }
+        const int pad = (displayWidth - kWidth) / 2;
         const bool late = !m_paletteWrites.empty();
         const auto *pal = s.palette[s.paletteBank];
         const auto colourOf = [&](int idx, int x) {
-            return colours[late ? PaletteAt(s.paletteBank, idx, 14 + x) : pal[idx]];
+            const int dot = 14 + std::clamp(x, 0, kWidth - 1);
+            return colours[late ? PaletteAt(s.paletteBank, idx, dot) : pal[idx]];
         };
-        for (int x = 0; x < kWidth; ++x) {
-            m_softFrame.Backdrop(x, row, colourOf(0xFFF, x));
+        const auto *buffer = s.lineBuffer[line & 1];
+        for (int x = 0; x < displayWidth; ++x) {
+            const int native = x - pad;
+            const size_t p = static_cast<size_t>(row) * displayWidth + x;
+            const uint32_t pen = buffer[native & 511];
+            const bool insideFix = displayWidth == kWidth ? native >= 0 && native < kWidth :
+                native >= 8 && native < kWidth - 8;
+            const auto f = insideFix && sceneFix.size() == static_cast<size_t>(kWidth) * kHeight ?
+                sceneFix[static_cast<size_t>(row) * kWidth + native] : 0;
+            m_softFrame.Backdrop(x, row, colourOf(0xFFF, native));
+            m_softRaw[p] = f ? f : colourOf(pen ? pen & 0xFFF : 0xFFF, native);
+            m_softFix[p] = f;
         }
         for (const auto &sample : m_softLines[line & 1]) {
-            m_softFrame.Pixel(sample.group, sample.x, row, colourOf(sample.palette, sample.x));
+            const int native = sample.x >= 512 - pad ? sample.x - 512 : sample.x;
+            const int x = native + pad;
+            if (x >= 0 && x < displayWidth) {
+                m_softFrame.Pixel(sample.group, x, row, colourOf(sample.palette, native));
+            }
         }
         ++m_softNextRow;
     }
 
-    void FinishSoftPicture(int line, uint32_t *picture) {
-        if (softEdges && m_softNextRow == kHeight && line == kFirstLine + kHeight - 1 &&
-            sceneFix.size() == static_cast<size_t>(kWidth) * kHeight) {
-            m_softFrame.Finish(picture, sceneFix.data());
-            m_softNextRow = -1;
+    // Narrow pictures go straight to the display. Wide ones are published as a
+    // parallel source for the compositor, which may have reconstructed margins.
+    void FinishSoftPicture(int line, uint32_t *picture, SoftWideImage *wide = nullptr) {
+        if (!softEdges || m_softNextRow != kHeight || line != kFirstLine + kHeight - 1) {
+            return;
         }
+        if (m_softWidth == kWidth) {
+            m_softFrame.Finish(picture, m_softFix.data());
+        } else if (wide && m_softWidth <= SoftWideImage::kMaxWidth) {
+            m_softFiltered.resize(m_softRaw.size());
+            m_softFrame.Finish(m_softFiltered.data(), m_softFix.data());
+            std::copy(m_softRaw.begin(), m_softRaw.end(), wide->raw);
+            std::copy(m_softFiltered.begin(), m_softFiltered.end(), wide->filtered);
+            for (size_t i = 0; i < m_softFix.size(); ++i) {
+                wide->fix[i] = m_softFix[i] >> 24 ? 1 : 0;
+            }
+            wide->width = m_softWidth;
+        }
+        m_softNextRow = -1;
     }
 
 };

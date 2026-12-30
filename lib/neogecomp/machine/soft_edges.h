@@ -15,7 +15,7 @@ namespace neogecomp {
 // the ones hidden by later sprites. Pixels outside an element are transparent.
 class SoftEdges {
 public:
-    static constexpr int kGroups = 381;
+    static constexpr int kGroups = 382;
     using Block = std::array<uint32_t, 9>;
 
     struct Sample {
@@ -67,7 +67,7 @@ public:
             }
         }
         for (size_t i = 0; i < backdrop_.size(); ++i) {
-            if (fix[i] >> 24) {
+            if (fix && fix[i] >> 24) {
                 picture[i] = fix[i];
                 continue;
             }
@@ -238,6 +238,85 @@ private:
                 for (size_t j = 0; j < out.size(); ++j) {
                     out[j] = Blend(block[j], out[j]);
                 }
+            }
+        }
+    }
+};
+
+// The wider reconstructed picture is a separate presentation path. Keep the
+// raw hardware pixels and their fully layer-composited counterparts alongside
+// the margins, so replacement is based on actual provenance, not on guessing
+// which foreground colour is on the screen. POD: the wide run-ahead snapshot
+// copies this along with Border; no pointers or owned memory are kept in it.
+struct SoftWideImage {
+    static constexpr int kMaxWidth = 400, kHeight = 224;
+    static constexpr uint16_t kProtected = 0, kHardware = 1;
+    int width = 0;
+    uint32_t raw[kMaxWidth * kHeight] = {};
+    uint32_t filtered[kMaxWidth * kHeight] = {};
+    uint8_t fix[kMaxWidth * kHeight] = {};
+
+    void Clear() { width = 0; }
+
+    bool Ready(int w) const { return w > 320 && w == width; }
+
+    // Apply coverage where the hardware element stack still matches the
+    // displayed picture. A reconstructed margin may instead come from a
+    // terrain/ring/actor layer. Soften interior edges of a proven source only;
+    // crossing an unknown/occluded synthetic boundary would invent colour.
+    void Apply(std::vector<uint32_t> &picture, const std::vector<uint16_t> &source, int w) const {
+        if (!Ready(w) || picture.size() != static_cast<size_t>(w) * kHeight ||
+            source.size() != picture.size()) {
+            return;
+        }
+        const auto original = picture;
+        for (int y = 0; y < kHeight; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const size_t p = static_cast<size_t>(y) * w + x;
+                if (source[p] == kProtected || fix[p]) {
+                    continue;
+                }
+                const auto e = original[p];
+                bool hardware = source[p] == kHardware && (e & 0xFFFFFFu) == (raw[p] & 0xFFFFFFu);
+                for (int dy = -1; dy <= 1 && hardware; ++dy) {
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const int xx = x + dx, yy = y + dy;
+                        if (xx < 0 || xx >= w || yy < 0 || yy >= kHeight) {
+                            continue;
+                        }
+                        const size_t n = static_cast<size_t>(yy) * w + xx;
+                        if (source[n] != kHardware || (original[n] & 0xFFFFFFu) != (raw[n] & 0xFFFFFFu)) {
+                            hardware = false;
+                            break;
+                        }
+                    }
+                }
+                if (hardware) {
+                    picture[p] = (e & 0xFF000000u) | (filtered[p] & 0xFFFFFFu);
+                    continue;
+                }
+                // Synthetic data supplies the visible source but not necessarily
+                // its hidden samples. Keep edges between distinct sources sharp.
+                if (source[p] == kHardware) {
+                    continue;
+                }
+                const auto get = [&](int dx, int dy) {
+                    const int xx = x + dx, yy = y + dy;
+                    if (xx < 0 || xx >= w || yy < 0 || yy >= kHeight) {
+                        return e;
+                    }
+                    const size_t n = static_cast<size_t>(yy) * w + xx;
+                    return source[n] == source[p] && !fix[n] ? original[n] : e;
+                };
+                const auto block = SoftEdges::Scale(get(-1, -1), get(0, -1), get(1, -1),
+                    get(-1, 0), e, get(1, 0), get(-1, 1), get(0, 1), get(1, 1));
+                unsigned sums[3] = {};
+                for (const auto colour : block) {
+                    for (int c = 0; c < 3; ++c) {
+                        sums[c] += (colour >> (8 * c)) & 255;
+                    }
+                }
+                picture[p] = (e & 0xFF000000u) | (sums[2] / 9 << 16) | (sums[1] / 9 << 8) | sums[0] / 9;
             }
         }
     }

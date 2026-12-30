@@ -129,6 +129,9 @@ static const std::vector<recomp::FeatureInfo> &Settings() {
         all.push_back(neogecomp::SlugShaderFeature("Game", flags));
         all.push_back(neogecomp::SlugShaderDriver("Game", flags));
         all.push_back({"overscan", "Game", SLUG_OVERSCAN, SLUG_OVERSCAN_WORDS, flags, {SLUG_OVERSCAN_CHOICES}});
+        all.push_back({"soft_edges", "Display", "Soft edges",
+            "Smooths individual Neo Geo sprite edges before composing the picture, with sharp text. "
+            "Reconstructed scenery without a known layer stays sharp.", flags, {"Off", "On"}});
         return all;
     }();
     return list;

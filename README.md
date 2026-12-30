@@ -557,12 +557,21 @@ save, rewind and online rankings among other things. What we haven't seen announ
 60fps, HDR and options for less input lag. Once it's out, we'd like to bring as much of that to the collection as we can, if
 it turns out to be possible.
 
-**What is Soft edges?** In Metal Slug 3, 4 and 5, select Display -> Soft edges
-with the original 4:3 picture and 60fps off. It rounds pixel corners and long
-stair steps within each sprite or linked sprite group before the picture is
-composed. Text stays sharp. Unlike a screen shader, it keeps overlapping
-sprites separate, including their hidden pixels. Off is the original drawing.
-Wide and 60fps modes (and the other games) do not apply this option yet.
+**What is Soft edges?** In the Neo Geo games (1, 2, 2 Turbo, X, 3, 4, 5),
+select Display -> Soft edges. It rounds pixel corners and long stair steps
+within each sprite or linked sprite group before the picture is composed.
+Text stays sharp, even during 60fps redraws. Off is the original drawing.
+Native pixels of 4:3 and the wide picture are treated per element. The
+3–5 wide compositor also smooths details of known reconstructed layers;
+where the original hidden pixels cannot be recovered, boundaries and
+special effects stay sharp. The bespoke extended margins of 1/2/X remain
+unchanged; Raw wide can smooth the hardware sprites there too.
+
+Metal Slug 6 and XX use different renderers. For them, choose **Soft edges
+(screen)** under Display -> Shader. This is a separate native-resolution
+contour shader on the composed image, not the layer-aware Neo Geo filter.
+It cannot distinguish the HUD or reconstruct hidden sprites. It can also
+be used in the other games if a screen-only effect is desired.
 
 **Why is 60fps off?** It's still experimental and adds about 17 ms of delay. Turn it on under Display and see if you like it.
 

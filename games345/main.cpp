@@ -1425,9 +1425,11 @@ int main(int argc, char **argv) {
     // Before every frame the board runs, shown or not: the score table put back, then the game's own
     auto beforeFrame = [&]() {
         const size_t softEdgesAt = FeatureIndex("soft_edges");
-        // Interpolated frames currently use a separate renderer; avoid alternating filtered and unfiltered frames.
-        board->video.softEdges = softEdgesAt < features.size() && features[softEdgesAt] != 0 &&
-            ms3edge::width() == 320 && !fps60::get();
+        const bool softEdges = softEdgesAt < features.size() && features[softEdgesAt] != 0;
+        if (board->video.softEdges != softEdges) {
+            fps60::lost(); // Do not show a cached interpolated frame with the previous filter setting.
+            board->video.softEdges = softEdges;
+        }
         if (cpuSpeedOverride > 0) {
             board->SetCpuSpeed(cpuSpeedOverride);
         } else {
