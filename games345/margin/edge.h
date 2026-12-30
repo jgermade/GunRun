@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#include "../../lib/neogecomp/machine/soft_edges.h"
 namespace ms3edge {
 inline int width() {
     static const int mode=[](){
@@ -26,6 +27,7 @@ inline bool extended() {
 // apply the normal line palette and shadow for off-screen samples.
 struct Border {
     uint32_t rgb[224][512]{};
+    neogecomp::SoftWideImage soft;
 };
 inline thread_local Border edge;
 void compose(const uint32_t *in,std::vector<uint32_t>& out);

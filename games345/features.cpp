@@ -44,6 +44,10 @@ namespace {
             // releases before the names, kShaderNumbered: CRT Newpixie was 13, after Your own), so the list's order
             // is free)
             SlugShaderFeature(),
+            {"soft_edges", "Display", "Soft edges",
+             "Rounds the corners and stair steps of sprite outlines and details before composing the picture. "
+             "Keeps text sharp, including in wide and 60fps modes. Rebuilt margins without known layers stay sharp.",
+             0, {}},
             // (kept by name: before Auto, 0 was Vertical, the default, and 1 Horizontal. An old 0 is read as Auto, the
             // default now, and 1 as Horizontal; Vertical is written with no number, which an older build reads as its
             // default, Vertical)

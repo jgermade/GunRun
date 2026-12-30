@@ -914,6 +914,6 @@ static void live60(const uint32_t *fb) {
 static void end60(uint32_t *last) {
     if (on60 && !in60) {
         k60.line = 0;
-        live60(last - 223 * ng_screen_w);
+        live60(soft12_source(last - 223 * ng_screen_w));
     }
 }

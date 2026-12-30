@@ -67,6 +67,8 @@ static void widen(Ring& r,int dir,int pad) {
 void compose(const uint32_t *in,std::vector<uint32_t>& out){
     const int w=width(),pad=(w-320)/2;
     out.resize(w*H);
+    std::vector<uint16_t> source;
+    if (edge.soft.Ready(w)) source.assign(out.size(), neogecomp::SoftWideImage::kHardware);
     const bool fill=extended()&&streams.active;
     if(fill)for(int i=0;i<2;i++){
         auto& r=streams.ring[i];
@@ -84,10 +86,14 @@ void compose(const uint32_t *in,std::vector<uint32_t>& out){
             if(fill&&!streams.overlay[y][B+x]){
                 auto q=streams.ring[1].color[y][B+x];
                 if(!q)q=streams.ring[0].color[y][B+x];
-                if(q)p=q;
+                if(q) {
+                    p=q;
+                    if (!source.empty()) source[y*w+x+pad] = 2;
+                }
             }
             row[x+pad]=p;
         }
     }
+    edge.soft.Apply(out, source, w);
 }
 }

@@ -100,7 +100,10 @@ translate() {	[ $SYSTEM = windows ] || { [ -f "$GEN/default/sources.cmake" ] || 
 	local f n; for f in "$B"/before/*; do [ -f "$f" ] || continue; n=$GEN/default/$(basename "$f"); if cmp -s "$f" "$n"; then touch -r "$f" "$n"; else echo "changed: $(basename "$f")"; fi; done; rm -r "$B/before"
 	touch "$B/translated"; configure
 }
-game() { objects metalslugxx; make metalslugxx; mkdir -p "$OUT"; cp "$B/metalslugxx$EXE" "$MADE/librexruntime.$SO" "$OUT/"; }
+game() { objects metalslugxx; make metalslugxx; mkdir -p "$OUT"; cp "$B/metalslugxx$EXE" "$MADE/librexruntime.$SO" "$OUT/";
+	# The shader presets live in the GunRun source tree, just as when packaging the complete trial.
+	local slug=${SLUG:-$W/slug-src}; [ -d "$HERE/../shared/shaders/presets" ] && slug="$HERE/..";
+	if [ -d "$slug/shared/shaders/presets" ]; then mkdir -p "$OUT/shaders"; cp -r "$slug/shared/shaders/presets/." "$OUT/shaders/"; fi; }
 
 [ -f "$B/build.ninja" ] && [ ! "$HERE/build.sh" -nt "$B/build.ninja" ] || configure
 for p in $PARTS; do $p; done

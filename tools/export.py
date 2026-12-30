@@ -23,6 +23,7 @@ if str(T).lower()+'\\' in run:sys.exit('NOT exported: the launcher or a game of 
 want={l.split()[1]:l.split()[0] for l in (B.P/'expected.txt').read_text().splitlines() if l.strip()}
 if bad:=[p for p in sorted(set(BUILT.values())) if not (B.OUT/p).is_file() or h(B.OUT/p)!=want.get(p)]:sys.exit(f'NOT exported: not built, or not as in the list of checksums: {bad} (tools/build_all.py)')
 F={**files(A),**{k:B.OUT/p for k,p in BUILT.items()}}
+F.update({f'engine/shaders/{k}':v for k,v in files(B.S/'shared/shaders/presets').items()})
 for need in('SDL3.dll','LICENSE.txt','THIRD_PARTY_NOTICES.md','licenses/FAAC-LGPL-2.1.txt','engine/SDL2.dll','engine/ms6play.exe','engine/metalslugxx.exe','engine/shaders/LICENSES.md'):assert need in F,('missing in parts/',need)
 if bad:=[k for k in F if k not in BUILT and not TAKE.match(k)]:sys.exit(f'NOT exported: these do not belong in a trial: {bad}')
 for k,f in F.items():(T/k).parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(f,T/k)

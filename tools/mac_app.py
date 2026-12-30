@@ -33,6 +33,7 @@ for folder,g in((a.six,'mslug6'),(a.xx,'mslugxx')):
 if a.xx and (M/'engine/xx').exists():shutil.copytree(M/'engine/xx',E/'xx',dirs_exist_ok=True)
 for x in('shaders','borders','cheats'):
     if (M/'engine'/x).exists():shutil.copytree(M/'engine'/x,E/x,dirs_exist_ok=True)
+shutil.copytree(S/'shared/shaders/presets',E/'shaders',dirs_exist_ok=True)
 for x in('intro','licenses'):shutil.copytree(M/x,R/x)
 for x in[*M.glob('*.txt'),*M.glob('*.md')]:put(x,R/x.name)
 put(S/'launcher/assets/icon/icon.icns',R/'icon.icns')

@@ -1298,7 +1298,7 @@ static void end60(uint32_t *last) {
     (void)last;
     if (on60 && !in60) {
         k60.line = 0;
-        shot60 = last - 223 * ng_screen_w;
+        shot60 = soft12_source(last - 223 * ng_screen_w);
         live60();
     }
 }

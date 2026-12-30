@@ -1,0 +1,49 @@
+name: Soft edges tests
+
+on:
+  push:
+    paths:
+      - 'games12/**'
+      - 'games345/**'
+      - 'lib/neogecomp/**'
+      - 'launcher/**'
+      - 'shared/**'
+      - 'ms6/**'
+      - 'msxx/**'
+      - 'tests/**soft_edges**'
+      - '.github/workflows/soft-edges.yml'
+  pull_request:
+    paths:
+      - 'games12/**'
+      - 'games345/**'
+      - 'lib/neogecomp/**'
+      - 'launcher/**'
+      - 'shared/**'
+      - 'ms6/**'
+      - 'msxx/**'
+      - 'tests/**soft_edges**'
+      - '.github/workflows/soft-edges.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  neo-video:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: tests/test_soft_edges.sh
+      - run: tests/test_interp_soft_edges.sh
+      - run: tests/test_soft_edges12.sh
+  screen-shader:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shader compiler and SDL headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libshaderc1 zlib1g-dev
+          mkdir -p "$RUNNER_TEMP/sdl"
+          curl -fsSL https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/release-3.4.16 | tar -xz -C "$RUNNER_TEMP/sdl" --strip-components=1 SDL-release-3.4.16/include
+      - run: SDL_CPPFLAGS="-I$RUNNER_TEMP/sdl/include" tests/test_soft_edges_screen.sh

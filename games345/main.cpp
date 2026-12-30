@@ -1424,6 +1424,12 @@ int main(int argc, char **argv) {
     bool replayShown = false; // (a replay playing: the board is the replay's, and nothing of it is kept)
     // Before every frame the board runs, shown or not: the score table put back, then the game's own
     auto beforeFrame = [&]() {
+        const size_t softEdgesAt = FeatureIndex("soft_edges");
+        const bool softEdges = softEdgesAt < features.size() && features[softEdgesAt] != 0;
+        if (board->video.softEdges != softEdges) {
+            fps60::lost(); // Do not show a cached interpolated frame with the previous filter setting.
+            board->video.softEdges = softEdges;
+        }
         if (cpuSpeedOverride > 0) {
             board->SetCpuSpeed(cpuSpeedOverride);
         } else {

@@ -162,6 +162,12 @@ void sized(const uint32_t *in, std::vector<uint32_t> &out, int w) {
     const ExtView view = ext_view(w, 304);
     const int pad = view.pad;
     out.resize(w*H);
+    using Soft = neogecomp::SoftWideImage;
+    std::vector<uint16_t> softSources;
+    if (edge.soft.Ready(w)) softSources.assign(out.size(), Soft::kProtected);
+    const auto sourceAt = [&](int x, int y, uint16_t source) {
+        if (!softSources.empty()) softSources[static_cast<size_t>(y) * w + x + pad] = source;
+    };
     const bool fill=extended()&&streams.active&&!margin::fill.title;
     if(fill)for(int i=0;i<3;i++){
         auto& r=streams.ring[i];
@@ -201,15 +207,26 @@ void sized(const uint32_t *in, std::vector<uint32_t> &out, int w) {
             if (!ext_margin(view, x + pad)) {
                 if (!plain60) {
                     row[x + pad] = in[320 * y + x];
+                    sourceAt(x, y, Soft::kHardware);
                     continue;
                 }
                 const int n = view.right - pad - x;
                 std::copy_n(in + 320 * y + x, n, row + x + pad);
+                if (!softSources.empty()) std::fill_n(softSources.data() + y * w + x + pad, n, Soft::kHardware);
                 x += n - 1;
                 continue;
             }
             const auto live = edge.rgb[y][x & 511];
             auto p = live;
+            uint16_t softSource = Soft::kHardware;
+            const auto selectSource = [&](uint32_t pixel, uint16_t source) {
+                if (pixel) softSource = source;
+                return pixel;
+            };
+            const auto fxSource = [&](int slot) -> uint16_t {
+                const int pri = slot < 0 ? 0 : fxedge::pri[y][slot];
+                return pri > 0 && pri < 382 ? static_cast<uint16_t>(100 + pri) : Soft::kProtected;
+            };
             if (extended() && margin::Scene::page(x, y, live, p)) {
                 row[x + pad] = p;
                 continue;
@@ -247,12 +264,19 @@ void sized(const uint32_t *in, std::vector<uint32_t> &out, int w) {
             }
             if(fill&&!streams.overlay[y][B+x]){
                 auto q = streams.ring[2].live && !mapped(x) ? streams.ring[2].index[y][B + x] : 0u;
-                if (!q) q = streams.ring[1].live ? streams.ring[1].index[y][B + x] : 0u;
-                if (!q && streams.ring[0].live) q = streams.ring[0].index[y][B + x];
-                if (q) p = streams.shade(y, q);
+                int ring = 2;
+                if (!q) {
+                    q = streams.ring[1].live ? streams.ring[1].index[y][B + x] : 0u;
+                    ring = 1;
+                }
+                if (!q && streams.ring[0].live) {
+                    q = streams.ring[0].index[y][B + x];
+                    ring = 0;
+                }
+                if (q) p = selectSource(streams.shade(y, q), static_cast<uint16_t>(10 + ring));
                 if (x + pad >= view.right && x < 360) {
                     auto actor = trims::current().extension[y][x - 312];
-                    if (actor) p = actor;
+                    if (actor) p = selectSource(actor, 20);
                 }
             }
             const auto side = [&](uint32_t p) {
@@ -268,13 +292,13 @@ void sized(const uint32_t *in, std::vector<uint32_t> &out, int w) {
                         const int u = x - l.X, v = (y + 16 - l.oy) & 511;
                         if (l.cover.to && l.ok && u >= l.cover.from && u < l.cover.to && v >= l.cover.top &&
                             v < l.cover.bottom)
-                            q = F.rgb[i][y][j];
+                            q = selectSource(F.rgb[i][y][j], static_cast<uint16_t>(30 + i));
                     }
                     // On Metal Slug 3's desert route the ridge and actors are in front of
                     // the sand map, and the extra stream is the sand itself.
                     if (F.objectsFirst) {
-                        if (fxedge::slot(x) >= 0) q = fxedge::rgb[y][fxedge::slot(x)];
-                        if (!q && streams.overlay[y][B + x]) q = live | 0xff000000u;
+                        if (fxedge::slot(x) >= 0) q = selectSource(fxedge::rgb[y][fxedge::slot(x)], fxSource(fxedge::slot(x)));
+                        if (!q && streams.overlay[y][B + x]) q = selectSource(live | 0xff000000u, Soft::kHardware);
                     }
                     const int fs = fxedge::slot(x);
                     const uint32_t fxq = fs >= 0 ? fxedge::rgb[y][fs] : 0u;
@@ -283,22 +307,34 @@ void sized(const uint32_t *in, std::vector<uint32_t> &out, int w) {
                         : streams.overlay[y][B + x] ? fxedge::live[y][fs]
                                                     : 0;
                     for (int i = F.n - 1; i >= 0 && !q; i--)
-                        if (F.L[i].first >= margin::game.front && top <= F.L[i].first + 31) q = F.rgb[i][y][j];
-                    if (!q && fxedge::slot(x) >= 0) q = fxedge::rgb[y][fxedge::slot(x)];
-                    if (!q && streams.overlay[y][B + x]) q = live | 0xff000000u;
+                        if (F.L[i].first >= margin::game.front && top <= F.L[i].first + 31) q = selectSource(F.rgb[i][y][j], static_cast<uint16_t>(30 + i));
+                    if (!q && fxedge::slot(x) >= 0) q = selectSource(fxedge::rgb[y][fxedge::slot(x)], fxSource(fxedge::slot(x)));
+                    if (!q && streams.overlay[y][B + x]) q = selectSource(live | 0xff000000u, Soft::kHardware);
                     if (!q && !F.objectsFirst && !F.whole && fill && streams.ring[2].live && !mapped(x)) {
                         auto e = streams.ring[2].index[y][B + x];
-                        if (e) q = streams.shade(y, e) | 0xff000000u;
+                        if (e) q = selectSource(streams.shade(y, e) | 0xff000000u, 12);
                     }
                     for (int i = F.n - 1; i >= 0 && !q; i--)
-                        if (F.L[i].first < margin::game.front) q = F.rgb[i][y][j];
+                        if (F.L[i].first < margin::game.front) q = selectSource(F.rgb[i][y][j], static_cast<uint16_t>(30 + i));
                     if (q) p = (q & 0xffffffu) | (p & 0xff000000u);
-                    if (F.dark[x >= 160]) p &= 0xff000000u;
-                    if (const auto fx = margin::fixm[y][j]) p = (fx & 0xffffffu) | (p & 0xff000000u);
+                    if (F.dark[x >= 160]) {
+                        p &= 0xff000000u;
+                        softSource = Soft::kProtected;
+                    }
+                    if (const auto fx = margin::fixm[y][j]) {
+                        p = (fx & 0xffffffu) | (p & 0xff000000u);
+                        softSource = Soft::kProtected;
+                    }
                 } else if (extended() && !margin::fill.title && !margin::fill.active && fxedge::slot(x) >= 0) {
-                    if (const auto q = fxedge::rgb[y][fxedge::slot(x)]) p = (q & 0xffffffu) | (p & 0xff000000u);
+                    if (const auto q = fxedge::rgb[y][fxedge::slot(x)]) {
+                        p = (q & 0xffffffu) | (p & 0xff000000u);
+                        softSource = fxSource(fxedge::slot(x));
+                    }
                     if (margin::slot(x) >= 0)
-                        if (const auto fx = margin::fixm[y][margin::slot(x)]) p = (fx & 0xffffffu) | (p & 0xff000000u);
+                        if (const auto fx = margin::fixm[y][margin::slot(x)]) {
+                            p = (fx & 0xffffffu) | (p & 0xff000000u);
+                            softSource = Soft::kProtected;
+                        }
                 }
                 return p;
             };
@@ -317,11 +353,14 @@ void sized(const uint32_t *in, std::vector<uint32_t> &out, int w) {
                 p = low & 0xff000000u;
                 for (int k = 0; k < 24; k += 8)
                     p |= (((high >> k & 255) * part + (low >> k & 255) * (255 - part)) / 255) << k;
+                softSource = Soft::kProtected; // Preserve reconstructed fades and their under-layer blend.
             } else
                 p = side(p);
             row[x+pad]=p;
+            sourceAt(x, y, softSource);
         }
     }
+    edge.soft.Apply(out, softSources, w);
 }
 }
 
